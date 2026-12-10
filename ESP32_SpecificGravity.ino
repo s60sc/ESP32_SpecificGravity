@@ -25,26 +25,19 @@
 
 #include "appGlobals.h"
 
-static bool startedUp = false;
-
 void setup() {
-  logSetup();
-  // prep storage & load saved user configuration
-  if (startStorage()) loadConfig();
-
-#ifdef DEV_ONLY
-  devSetup();
-#endif
-
-  // connect wifi or start config AP if router details not available
-  startNetwork();
-  if (startWebServer()) {
-    // start rest of services
-    if (SGsetup()) startedUp = true;
-    checkMemory();
+  bool res = utilsStartup();
+  // start webserver
+  if (startNetwork()) {
+    if (res) {
+      // start rest of services
+      appSetup();
+      checkMemory();
+    }
   }
+  checkAppReady();
 }
 
 void loop() {
-  startedUp ? SGloop() : delay(1000);
+  appSetupDone ? SGloop() : delay(1000);
 }

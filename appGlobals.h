@@ -14,7 +14,6 @@
 /*********************** Fixed defines leave as is ***********************/ 
 /** Do not change anything below here unless you know what you are doing **/
 
-#define STATIC_IP_OCTAL "123" // dev only
 #define DEBUG_MEM false // leave as false
 #define FLUSH_DELAY 0 // for debugging crashes
 #define DBG_ON false // esp debug output
@@ -24,7 +23,7 @@
 #define USE_IP6 false
 
 #define APP_NAME "ESP32_SG" // max 15 chars
-#define APP_VER "2.6"
+#define APP_VER "2.7"
 
 #define HTTP_CLIENTS 2 // http, ws
 #define MAX_STREAMS 0
@@ -51,15 +50,14 @@
 
 // I2C devices 
 #define USE_SSD1306 false
-#define USE_BMP280 false
-#define USE_MPU6050 true
-#define USE_MPU9250 false
+#define USE_BMx280 false
+#define USE_MPU true
 #define USE DS3231 false
 #define USE_LCD1602 false
 #define USE_DS18B20 false
 
 // to determine if newer data files need to be loaded
-#define CFG_VER 5
+#define CFG_VER 6
 
 #ifdef CONFIG_IDF_TARGET_ESP32S3 
 #define SERVER_STACK_SIZE (1024 * 8)
@@ -81,6 +79,10 @@
 #define TGRAM_STACK_SIZE (1024 * 6)
 #define TELEM_STACK_SIZE (1024 * 4)
 #define UART_STACK_SIZE (1024 * 2)
+#define SENSOR_STACK_SIZE (1024 * 2)
+#define STATUS_STACK_SIZE (1024 * 4)
+#define CHECK_STACK_SIZE (1024 * 4)
+#define LED_STACK_SIZE (1024 * 2)
 
 // task priorities
 #define HTTP_PRI 5
@@ -92,15 +94,19 @@
 #define SERVO_PRI 1
 #define UART_PRI 1
 #define BATT_PRI 1
+#define SENSOR_PRI 1
+#define STATUS_PRI 1
+#define CHECK_PRI 1
+#define LED_PRI 1
 
 #define FILE_EXT ""
 
 enum stepperModel {BYJ_48, BIPOLAR_8mm};
+enum class DevStatus : uint8_t { READY, STARTING, FAILURE, Count };  // device status shown by LED
 
 /******************** Function declarations *******************/
 
 // global app specific functions
-bool SGsetup();
 void SGloop();
 float* getMPUdata();
 bool sleepMPU6050(bool doSleep = true);
@@ -111,6 +117,7 @@ void stepperDone();
 
 // status & control fields 
 extern const char* appConfig;
+extern bool useUart;
 
 // batt monitoring 
 extern int voltPin; 

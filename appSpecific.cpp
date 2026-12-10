@@ -8,6 +8,7 @@ const size_t prvtkey_len = 0;
 const size_t cacert_len = 0;
 const char* prvtkey_pem = "";
 const char* cacert_pem = "";
+bool useUart = false;
 
 #define PD 1 // degrees of polynomial, for this implementation, only first order is used 
 
@@ -72,7 +73,7 @@ static void generatePolynomial() {
       // If diagonal element(absolute value) is smaller than any of the terms below it
       if (fabs(B[i][i]) < fabs(B[k][i])) {
         // Swap the rows
-        for (j=0; j<PD+2; j++) {                
+        for (j=0; j<PD+2; j++) {
           double temp = B[i][j];
           B[i][j] = B[k][j];
           B[k][j] = temp;
@@ -82,7 +83,7 @@ static void generatePolynomial() {
     for (k=i+1; k<PD+1; k++) {
       double term = B[k][i]/B[i][i];
       for(j=0; j<PD+2; j++) B[k][j] = B[k][j]-term*B[i][j];
-    }     
+    }
   }
 
   // Back-substitution
@@ -93,13 +94,13 @@ static void generatePolynomial() {
   } 
 
   LOG_INF("Polynomial coefficients: ");
-  for (i=0; i<=PD; i++) logPrint("%u:%0.9f ",i, coEff[i]);
-  logPrint("\n");
+  for (i=0; i<=PD; i++) LOG_RAW("%u:%0.9f ",i, coEff[i]);
+  logLine();
 }
 
 static void sendHost() {
   // periodically connect to remote host and send Http request with status data in json
-  WiFiClient wclient;
+  NetworkClient wclient;
   HTTPClient http;
   http.setConnectTimeout(1000);
   http.begin(wclient, hostURL); 
@@ -120,10 +121,11 @@ void doDeepSleep() {
   goToSleep(true);
 }
 
-bool SGsetup() {
+bool appSetup() {
   bool res = true;
-  if (wakeupResetReason() == ESP_SLEEP_WAKEUP_EXT0) {
-    updateStatus("startMon", "0"); // boot button pressed
+  if (printWakeupReason()) {
+    // boot button pressed
+    updateStatus("startMon", "0"); 
     updateStatus("save", "1");
   }
   prepPeripherals();
@@ -133,22 +135,24 @@ bool SGsetup() {
     LOG_INF("Battery voltage: %0.1f", voltage);
     if (voltage < voltLow && voltLow > 0) {
        // battery voltage too low, shut down to avoid over discharge
-      LOG_WRN("Shut down as battery voltage too low: %dV", voltage);
+      LOG_WRN("Shut down as battery voltage too low: %0.1fV", voltage);
       delay(2000); 
       doDeepSleep();
     }
-    
+
     pinMode(LED_PIN, OUTPUT);
     digitalWrite(LED_PIN, 0);
-    
+
     // deep sleep setup
     awakeTime = millis();
   } else {
-    LOG_WRN("Unable to start monitoring");
+    snprintf(startupFailure, SF_LEN, STARTUP_FAIL "I2C unable to start monitoring");
+    LOG_WRN("%s", startupFailure);
     res = false;
   }
 
   snprintf(hostURL, 50, "http://%s/update", wsServerHost); 
+  appSetupDone = true;
   return res;
 }
 
@@ -164,7 +168,7 @@ void SGloop() {
   time_t currEpoch = getEpoch(); 
   strftime(theTime, 9, "%H:%M:%S", localtime(&currEpoch));
   // build json string to send to remote host and local web server
-  snprintf(SGdata, sizeof(SGdata)-1, "{\"tilt\":\"%0.1f\",\"SG\":\"%0.4f\",\"temp\":\"%0.1f\",\"batt\":\"%0.2f\",\"getTime\":\"%s\",\"sg_rssi\":\"%d dbm\"}", tiltAngle, specificGravity, temp, voltage, theTime, WiFi.RSSI());
+  snprintf(SGdata, sizeof(SGdata)-1, "\"tilt\":\"%0.1f\",\"SG\":\"%0.4f\",\"temp\":\"%0.1f\",\"batt\":\"%0.2f\",\"getTime\":\"%s\",\"sg_rssi\":\"%d dbm\"", tiltAngle, specificGravity, temp, voltage, theTime, WiFi.RSSI());
   wsAsyncSendJson("ustatus", SGdata); // update SG app browser more frequently
   // check if time to sleep
   if (startMon && (millis()-awakeTime)/1000 > timeAwake) doDeepSleep();
@@ -204,8 +208,8 @@ bool updateAppStatus(const char* variable, const char* value, bool fromUser) {
   else if (!strcmp(variable, "voltInterval")) voltInterval = intVal;
   else if (!strcmp(variable, "hostInterval")) hostInterval = intVal;
   else if (!strcmp(variable, "wsServerHost")) strcpy(wsServerHost, value);
-  else if (!strcmp(variable, "I2Csda")) I2Csda = intVal;
-  else if (!strcmp(variable, "I2Cscl")) I2Cscl = intVal;
+  else if (!strcmp(variable, "I2Csda")) I2C0sda = intVal;
+  else if (!strcmp(variable, "I2Cscl")) I2C0scl = intVal;
   else if (!strcmp(variable, "timeAwake")) timeAwake = intVal;
   else if (!strcmp(variable, "timeAsleep")) timeAsleep = intVal;
   else if (!strcmp(variable, "LED_PIN")) LED_PIN = intVal;
@@ -228,7 +232,7 @@ void appSpecificWsHandler(const char* wsMsg) {
     case 'S':
       // status request
       buildJsonString(wsLen); // required config number
-      logPrint("%s\n", jsonBuff);
+      LOG_RAW("%s\n", jsonBuff);
     break;
     case 'U':
       // update or control request
@@ -245,13 +249,13 @@ void appSpecificWsHandler(const char* wsMsg) {
   }
 }
 
-void buildAppJsonString(bool filter) {
+char* buildAppJsonString(bool filter) {
   // build app specific part of json string
   char* p = jsonBuff + 1;
   p += sprintf(p, "\"startMon\":\"%s\",", startMon ? "1" : "0");
   // output SG monitoring data 
-  p += snprintf(p, strlen(SGdata), "%s", SGdata+1);
-  *(--p) = ',';
+  p += sprintf(p, "%s,", SGdata);
+  return p;
 }
 
 esp_err_t appSpecificWebHandler(httpd_req_t *req, const char* variable, const char* value) {
@@ -271,14 +275,13 @@ bool appDataFiles() {
   return true;
 }
 
-void doAppPing() {}
+void doAppPing(bool timeSynced) {}
 
 void OTAprereq() {
   stopPing();
 }
 
-void stepperDone() {
-}
+void stepperDone() {}
 
 /************** default app configuration **************/
 const char* appConfig = R"~(
